@@ -24,9 +24,12 @@ import {
   whiteAt,
   whiteXYZ,
   toUV,
+  radiometric,
+  deltaUVPrime,
+  ALPHA_D65_K,
 } from "../lib/color.js";
-import { solve, rankBins, closerFlux } from "../lib/solver.js";
-import { driverRows, packagePeak } from "../lib/views.js";
+import { solve, rankBins, closerFlux, maxFluxAt } from "../lib/solver.js";
+import { driverRows, packagePeak, packageAvg } from "../lib/views.js";
 import {
   readWave,
   simulatedCycle,
@@ -35,6 +38,7 @@ import {
   svm,
   threshold,
   pstMeter,
+  ieee1789Status,
 } from "../lib/flicker.js";
 const ref = referenceTables(
   JSON.parse(
@@ -217,4 +221,64 @@ test("lower flux recovers a warm mix when the warm channel saturates", () => {
   const flux = closerFlux(channels, 80, target, ref, bright.error);
   assert.ok(flux >= 25 && flux < 80);
   assert.ok(solve(channels, flux, target, ref).error <= 0.001);
+  close(maxFluxAt(channels, target, ref, 1e-4), 25, 0.1);
+  close(maxFluxAt(channels, 5000, ref, 1e-4), 100, 0.2);
+});
+
+test("periodic narrow-duty PWM preserves all harmonics and matches analytical SVM", () => {
+  const ch = [{ cap: 100 }],
+    d = [{ duty: 0.1, phase: 0 }],
+    s = { freq: 200, ripple: 0, modulation: "PWM" };
+  const cycle = simulatedCycle(ch, d, s, 1024);
+  const vals = cycle.map((r) => r[1]);
+  const peaks = spectralPeaks(vals, 1024 * 200, true);
+  // First 9 harmonics (200..1800 Hz) must all be present
+  const freqs = peaks.slice(0, 9).map((p) => p.f);
+  assert.deepEqual(freqs, [200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800]);
+  const analytical = [];
+  for (let n = 1; n <= 10; n++) {
+    const amp = Math.abs((2 * Math.sin(Math.PI * n * 0.1)) / (Math.PI * n * 0.1));
+    if (amp > 1e-6) analytical.push({ f: n * 200, amp });
+  }
+  close(svm(peaks), svm(analytical), 0.01);
+});
+
+test("IEEE 1789 risk classification, radiometric bands, α-opic irradiance, and packageAvg", () => {
+  assert.equal(ieee1789Status(100, 2), "NOEL");
+  assert.equal(ieee1789Status(100, 5), "Low risk");
+  assert.equal(ieee1789Status(100, 20), "High risk");
+  assert.equal(ieee1789Status(3500, 100), "NOEL");
+  assert.equal(ieee1789Status(1500, 100), "Low risk");
+
+  const g = demoGroup(),
+    s = initialSettings(g),
+    ch = channelData(g, s, ref),
+    m = mix(
+      ch,
+      s.drive.map((d) => d.duty),
+      ref,
+    );
+  const rad = radiometric(m.s, m.total);
+  assert.ok(rad.radiantW > 0);
+  close(rad.ler, m.total / rad.radiantW, 1e-6);
+  close(
+    rad.bands.reduce((a, b) => a + b.pct, 0),
+    100,
+    1e-6,
+  );
+  assert.ok(rad.blueFraction >= 0 && rad.blueFraction <= 100);
+  close(deltaUVPrime(m.xy, m.xy), 0, 1e-12);
+
+  const daylight = ref.day[0].map(
+    (v, i) => v - 0.2946 * ref.day[1][i] - 0.689 * ref.day[2][i],
+  );
+  const resp = responses(daylight, ref, 100);
+  resp.irradiance.forEach((v, i) => close(v, 100 * ALPHA_D65_K[i], 0.2));
+
+  const rows = driverRows(g, s, s.drive);
+  close(
+    packageAvg(rows, s.drive, s),
+    rows.reduce((a, r, i) => a + r.packageW * s.drive[i].duty, 0),
+    1e-9,
+  );
 });

@@ -35,7 +35,7 @@ export function renderChart(svg, spec, dark = false) {
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", spec.title || "Analysis chart");
   svg.style.background = bg;
-  const pad = { l: 50, r: 16, t: 14, b: 33 },
+  const pad = { l: (spec.yDecimals ?? 0) >= 4 ? 62 : 52, r: 16, t: 14, b: 33 },
     w = width - pad.l - pad.r,
     h = height - pad.t - pad.b;
   const all = spec.series
@@ -133,10 +133,15 @@ export function renderChart(svg, spec, dark = false) {
     });
     text(pad.l - 9, sy + 4, fmt(y, spec.yDecimals), { "text-anchor": "end" });
   }
-  for (const x of spec.xTicks || ticks(xd, counts))
-    text(xx(x), height - 10, fmt(x, spec.xDecimals), {
-      "text-anchor": "middle",
-    });
+  const xTicks = spec.xTicks || ticks(xd, counts);
+  xTicks.forEach((x, idx) =>
+    text(
+      xx(x),
+      height - 10,
+      spec.xTickLabels?.[idx] ?? fmt(x, spec.xDecimals),
+      { "text-anchor": "middle" },
+    ),
+  );
   const layer = add("g", { "clip-path": "url(#" + uid + "clip)" });
   spec.series.forEach((s, i) => {
     const data = s.data.filter((p) => p.every(Number.isFinite)),
@@ -255,19 +260,88 @@ export function renderChart(svg, spec, dark = false) {
   function inspect(ev) {
     overlay.replaceChildren();
     const box = svg.getBoundingClientRect(),
-      px = ((ev.clientX - box.left) * width) / box.width;
-    if (px < pad.l || px > width - pad.r) return;
+      px = ((ev.clientX - box.left) * width) / box.width,
+      py = ((ev.clientY - box.top) * height) / box.height;
+    if (px < pad.l || px > width - pad.r || py < pad.t || py > pad.t + h)
+      return;
+    const hoverable = spec.series.filter(
+      (s) => s.hover !== false && s.data.length,
+    );
+    if (!hoverable.length) return;
+    if (spec.hoverMode === "nearest") {
+      let best = null,
+        bestDist = Infinity;
+      for (const s of hoverable) {
+        for (const p of s.data) {
+          if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+          const d = Math.hypot(xx(p[0]) - px, yy(p[1]) - py);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { s, p };
+          }
+        }
+      }
+      if (!best || bestDist > 48) return;
+      const cx = xx(best.p[0]),
+        cy = yy(best.p[1]),
+        c = best.s.color === "ink" ? ink : best.s.color;
+      add(
+        "circle",
+        {
+          cx,
+          cy,
+          r: 7.5,
+          fill: "none",
+          stroke: c,
+          "stroke-width": 1.6,
+          "stroke-dasharray": "2 2",
+        },
+        overlay,
+      );
+      const tw = Math.min(220, w - 10),
+        tx = Math.max(3, Math.min(cx + 12, width - tw - 6)),
+        ty = Math.max(pad.t + 4, Math.min(cy - 22, pad.t + h - 48));
+      add(
+        "rect",
+        {
+          x: tx,
+          y: ty,
+          width: tw,
+          height: 44,
+          rx: 7,
+          fill: bg,
+          stroke: grid,
+        },
+        overlay,
+      );
+      add(
+        "rect",
+        { x: tx + 10, y: ty + 11, width: 7, height: 7, rx: 2, fill: c },
+        overlay,
+      );
+      text(
+        tx + 22,
+        ty + 18,
+        best.s.name.length > 22 ? best.s.name.slice(0, 21) + "…" : best.s.name,
+        { fill: ink, "font-weight": 650 },
+        overlay,
+      );
+      text(
+        tx + 10,
+        ty + 34,
+        fmt(best.p[0], 4) + ", " + fmt(best.p[1], 4),
+        {},
+        overlay,
+      );
+      return;
+    }
     const target = xd[0] + ((px - pad.l) / w) * (xd[1] - xd[0]);
-    const items = spec.series
-      .filter((s) => s.hover !== false && s.data.length)
-      .slice(0, 8)
-      .map((s) => ({
-        s,
-        p: s.data.reduce((a, b) =>
-          Math.abs(b[0] - target) < Math.abs(a[0] - target) ? b : a,
-        ),
-      }));
-    if (!items.length) return;
+    const items = hoverable.slice(0, 8).map((s) => ({
+      s,
+      p: s.data.reduce((a, b) =>
+        Math.abs(b[0] - target) < Math.abs(a[0] - target) ? b : a,
+      ),
+    }));
     const x = xx(items[0].p[0]);
     add(
       "line",
@@ -281,7 +355,7 @@ export function renderChart(svg, spec, dark = false) {
       },
       overlay,
     );
-    const tw = Math.min(216, w - 10),
+    const tw = Math.min(238, w - 10),
       tx = Math.max(3, Math.min(x + 12, width - tw - 6)),
       ty = pad.t + 8;
     add(
@@ -297,13 +371,14 @@ export function renderChart(svg, spec, dark = false) {
       },
       overlay,
     );
-    text(
-      tx + 10,
-      ty + 18,
-      fmt(items[0].p[0]) + " " + (spec.xUnit || ""),
-      { fill: ink, "font-weight": 650 },
-      overlay,
-    );
+    const tickIdx = spec.xTickLabels
+      ? xTicks.findIndex((t) => Math.abs(t - items[0].p[0]) < 1e-6)
+      : -1;
+    const header =
+      tickIdx >= 0
+        ? spec.xTickLabels[tickIdx]
+        : fmt(items[0].p[0]) + (spec.xUnit ? " " + spec.xUnit : "");
+    text(tx + 10, ty + 18, header, { fill: ink, "font-weight": 650 }, overlay);
     items.forEach(({ s, p }, i) => {
       let y = ty + 38 + i * 19,
         c = s.color === "ink" ? ink : s.color;
@@ -312,7 +387,13 @@ export function renderChart(svg, spec, dark = false) {
         { x: tx + 10, y: y - 8, width: 7, height: 7, rx: 2, fill: c },
         overlay,
       );
-      text(tx + 23, y, s.name.slice(0, 17), {}, overlay);
+      text(
+        tx + 23,
+        y,
+        s.name.length > 18 ? s.name.slice(0, 17) + "…" : s.name,
+        {},
+        overlay,
+      );
       text(
         tx + tw - 9,
         y,

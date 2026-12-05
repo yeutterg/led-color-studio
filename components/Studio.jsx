@@ -250,7 +250,15 @@ function Workbench({ data }) {
     }
   }, [configs, id, dark, imports, shots]);
   function update(change) {
-    setConfigs((prev) => ({ ...prev, [g.id]: { ...s, ...change } }));
+    const clearRecipe =
+      !("recipe" in change) &&
+      ["drive", "target", "flux", "mode", "temperature", "modulation"].some(
+        (k) => k in change,
+      );
+    setConfigs((prev) => ({
+      ...prev,
+      [g.id]: { ...s, ...change, ...(clearRecipe ? { recipe: null } : {}) },
+    }));
   }
   function channel(i, change, manual = false) {
     update({
@@ -290,7 +298,10 @@ function Workbench({ data }) {
       flux: p.flux,
       drive: drive.map((d, j) => ({
         ...d,
-        ma: clamp(p.ma[j], 0, g.channels[j].maxMa),
+        ma:
+          p.ma[j] > 0
+            ? clamp(p.ma[j], 0.1, g.channels[j].maxMa)
+            : g.channels[j].testMa,
         duty: p.ma[j] > 0 ? 1 : 0,
         bin: 0,
         boundary: null,
@@ -418,7 +429,7 @@ function Workbench({ data }) {
             <p>{g.source || "Local emitter group"}</p>
           </div>
           {same.length > 0 && (
-            <label className="compare">
+            <div className="compare">
               <Layers3 size={15} />
               <select
                 value={compare}
@@ -432,7 +443,20 @@ function Workbench({ data }) {
                   </option>
                 ))}
               </select>
-            </label>
+              {compare && (
+                <button
+                  className="bare"
+                  title="Delete selected snapshot"
+                  aria-label="Delete snapshot"
+                  onClick={() => {
+                    setShots((prev) => prev.filter((v) => v.id !== compare));
+                    setCompare("");
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
           )}
         </div>
         <nav aria-label="Analysis views">
@@ -614,6 +638,8 @@ function Workbench({ data }) {
                 capture,
                 setCapture,
                 packageLimit,
+                electric,
+                sol,
               }}
               comparison={snapshot}
             />

@@ -19,8 +19,25 @@ export default function Plot({
   action,
 }) {
   const ref = useRef(null),
+    menuRef = useRef(null),
     [copied, setCopied] = useState(""),
     [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target))
+        setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
   useEffect(() => {
     if (!ref.current) return;
     const element = ref.current;
@@ -94,7 +111,7 @@ export default function Plot({
           <h2>{title}</h2>
           <p>{subtitle}</p>
         </div>
-        <div className="actions">
+        <div className="actions" ref={menuRef}>
           {action}
           {!small && (
             <button
