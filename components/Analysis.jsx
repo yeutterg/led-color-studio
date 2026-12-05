@@ -120,8 +120,8 @@ export default function Analysis({
   packageLimit,
 }) {
   const [space, setSpace] = useState("xy"),
-    [domain, setDomain] = useState("Fixture detail"),
-    [steps, setSteps] = useState(0),
+    [domain, setDomain] = useState("Full gamut"),
+    [steps, setSteps] = useState(3),
     [extra, setExtra] = useState("CRI samples");
   const available = m.complete && Math.abs(m.duv) < 0.05,
     spd = available ? m.s : null;
@@ -227,7 +227,7 @@ export default function Analysis({
       <>
         <Plot
           title="White-point gamut"
-          subtitle="Emitter gamut, profile tolerances and Planckian locus · MacAdam scale applies to the 1942 reference ellipses"
+          subtitle="Emitter gamut, Planckian locus and published bin tolerances"
           dark={dark}
           spec={chromaSpec(
             g,
@@ -256,7 +256,7 @@ export default function Analysis({
               >
                 {[0, 1, 3, 5, 10].map((n) => (
                   <option key={n} value={n}>
-                    {n ? n + "× MacAdam" : "MacAdam off"}
+                    {n ? n + "-step reference" : "MacAdam off"}
                   </option>
                 ))}
               </select>
