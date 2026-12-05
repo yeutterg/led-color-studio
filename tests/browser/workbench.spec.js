@@ -17,12 +17,18 @@ test("local demo, target solve, analysis views and theme persistence", async ({
   await expect(
     page.getByRole("button", { name: "Auto", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await page
+    .getByLabel("Rendering chart")
+    .selectOption("Spectral bands");
+  await expect(
+    page.getByRole("heading", { name: "Spectral energy" }),
+  ).toBeVisible();
   for (const [view, heading] of [
-    ["Target CCT", "Blackbody tracking"],
+    ["Target CCT", "Max reachable flux"],
     ["Color & bins", "White-point gamut"],
-    ["Visual response", "Photoreceptor sensitivity"],
-    ["Driver", "Output setpoints"],
-    ["Flicker", "Temporal light output"],
+    ["Visual response", "α-opic equivalent daylight illuminance"],
+    ["Driver", "Power breakdown"],
+    ["Flicker", "IEEE 1789 modulation guide"],
   ]) {
     await page
       .getByRole("navigation")

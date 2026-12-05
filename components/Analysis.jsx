@@ -7,15 +7,32 @@ import {
   spectrumSpec,
   chromaSpec,
   barSpec,
+  spectralBandsSpec,
   driverRows,
   packagePeak,
+  packageAvg,
   ellipseBins,
   palette,
   receptors,
 } from "../lib/views";
-import { responses, cri, cct } from "../lib/color";
-import { solve, reachable, rankBins } from "../lib/solver";
-import { simulatedCycle, waveStats, spectralPeaks, svm } from "../lib/flicker";
+import {
+  responses,
+  cri,
+  cct,
+  radiometric,
+  whiteAt,
+  toUV,
+  deltaUVPrime,
+} from "../lib/color";
+import { solve, reachable, rankBins, maxFluxAt } from "../lib/solver";
+import {
+  simulatedCycle,
+  waveStats,
+  spectralPeaks,
+  svm,
+  threshold,
+  ieee1789Status,
+} from "../lib/flicker";
 const fmt = (n, d = 1) =>
   Number.isFinite(n)
     ? n.toLocaleString("en-US", {
@@ -118,6 +135,8 @@ export default function Analysis({
   capture,
   setCapture,
   packageLimit,
+  electric,
+  sol,
 }) {
   const [space, setSpace] = useState("xy"),
     [domain, setDomain] = useState("Full gamut"),
@@ -131,12 +150,39 @@ export default function Analysis({
     () => responses(m.complete ? m.s : null, r, s.lux),
     [m, r, s.lux],
   );
+  const rad = useMemo(
+    () => radiometric(m.complete ? m.s : null, m.total),
+    [m.complete, m.s, m.total],
+  );
+  const ledW = useMemo(
+    () => sum((electric || driverRows(g, s, drive)).map((c) => c.w)),
+    [electric, g, s, drive],
+  );
+  const targetXY = useMemo(
+    () => (s.mode === "Auto" ? whiteAt(s.target, r) : null),
+    [s.mode, s.target, r],
+  );
+  const reachPoly = useMemo(
+    () => (s.flux > 0 ? reachable(ch, s.flux).poly : []),
+    [ch, s.flux],
+  );
   const measure = [
     ["Luminous flux", fmt(m.total, 0), "lm"],
     ["CCT", fmt(m.t, 0), "K"],
     ["Duv", fmt(m.duv, 4)],
-    ["CRI Ra", fmt(cr?.ra)],
+    ["CRI Ra / R9", fmt(cr?.ra) + " / " + fmt(cr?.scores?.[8], 0)],
     ["TM-30 Rf / Rg", fmt(tm?.rf, 0) + " / " + fmt(tm?.rg, 0)],
+  ];
+  const radiometry = [
+    ["Radiant flux", fmt(rad?.radiantW, 2), "W"],
+    ["Optical LER", fmt(rad?.ler, 0), "lm/W"],
+    [
+      "System efficacy",
+      ledW > 0 ? fmt(m.total / (ledW / s.efficiency), 0) : "—",
+      "lm/W",
+    ],
+    ["Peak λ", fmt(rad?.peakNm, 0), "nm"],
+    ["Blue (400–490)", fmt(rad?.blueFraction, 1), "%"],
   ];
   const reportNote = !m.complete
     ? "Rendition needs a calibrated SPD covering 380–780 nm for every active bin."
@@ -149,13 +195,15 @@ export default function Analysis({
     cr?.dc > 0.0054
       ? "CRI is outside its reference chromaticity tolerance (Δuv > 0.0054). Treat the values as exploratory."
       : null;
-  const compact = chromaSpec(g, ch, m, r, space, true);
+  const compact = chromaSpec(g, ch, m, r, space, true, false, 0, { targetXY });
   if (tab === "Target CCT")
     return (
       <Targets {...{ g, s, ch, base, r, dark, model, applyBins, m, measure }} />
     );
   if (tab === "Driver")
-    return <Driver {...{ g, s, drive, dark, packageLimit }} />;
+    return (
+      <Driver {...{ g, s, drive, ch, m, r, dark, packageLimit, electric }} />
+    );
   if (tab === "Flicker")
     return <Flicker {...{ g, s, drive, ch, dark, capture, setCapture }} />;
   if (tab === "Visual response") {
@@ -201,6 +249,55 @@ export default function Analysis({
             ["Scotopic / photopic", fmt(visual?.sp, 3)],
           ]}
         />
+        {!m.complete && (
+          <p className="notice">
+            Photoreceptor metrics need a calibrated SPD covering 380–780 nm for
+            every active bin.
+          </p>
+        )}
+        <Plot
+          small
+          title="α-opic equivalent daylight illuminance"
+          subtitle={
+            "Equivalent D65 illuminance at " +
+            fmt(s.lux, 0) +
+            " lx photopic input"
+          }
+          dark={dark}
+          spec={{
+            series: visual
+              ? [
+                  {
+                    name: "α-opic EDI",
+                    color: palette[0],
+                    type: "bar",
+                    colors: palette,
+                    legend: false,
+                    data: visual.edi.map((v, i) => [i + 1, v]),
+                  },
+                  {
+                    name: "Photopic input",
+                    color: "ink",
+                    dash: "4 4",
+                    data: [
+                      [0.5, s.lux],
+                      [5.5, s.lux],
+                    ],
+                  },
+                ]
+              : [],
+            xDomain: [0.4, 5.6],
+            yDomain: [
+              0,
+              Math.max(s.lux, ...(visual?.edi || [0])) * 1.15 || 100,
+            ],
+            xTicks: [1, 2, 3, 4, 5],
+            xTickLabels: receptors,
+            height: 150,
+            xLabel: "Photoreceptor · EDI (lx)",
+            empty: "Full visible SPD required",
+          }}
+        />
         <Table
           title="α-opic response"
           sub={
@@ -212,11 +309,13 @@ export default function Analysis({
             "Receptor",
             "Daylight efficacy ratio",
             "Equivalent daylight illuminance",
+            "α-opic irradiance",
           ]}
           rows={receptors.map((n, i) => [
             n,
             fmt(visual?.der[i], 3),
             fmt(visual?.edi[i]) + " lx",
+            fmt(visual?.irradiance[i], 1) + " mW/m²",
           ])}
         />
       </>
@@ -238,6 +337,7 @@ export default function Analysis({
             false,
             domain === "Full gamut",
             steps,
+            { targetXY, reachablePoly: reachPoly },
           )}
           action={
             <>
@@ -272,6 +372,7 @@ export default function Analysis({
           }
         />
         <Metrics items={measure} />
+      <Metrics items={radiometry} />
         <Table
           title="Emitter bins"
           sub="Bin coordinates use the selected profile. Rendering scores require bin-specific spectra."
@@ -280,17 +381,24 @@ export default function Analysis({
             "Selection",
             "CIE x",
             "CIE y",
+            "CIE u′ / v′",
             "Ellipse a / b",
             "Angle",
           ]}
-          rows={g.channels.map((c, i) => [
-            c.name,
-            ch[i].bin?.name || "SPD / nominal",
-            fmt(ch[i].point[0], 4),
-            fmt(ch[i].point[1], 4),
-            c.ellipse ? fmt(c.ellipse.a, 4) + " / " + fmt(c.ellipse.b, 4) : "—",
-            c.ellipse ? c.ellipse.angle + "°" : "—",
-          ])}
+          rows={g.channels.map((c, i) => {
+            const uv = toUV(ch[i].point);
+            return [
+              c.name,
+              ch[i].bin?.name || "SPD / nominal",
+              fmt(ch[i].point[0], 4),
+              fmt(ch[i].point[1], 4),
+              uv ? fmt(uv[0], 4) + " / " + fmt(1.5 * uv[1], 4) : "—",
+              c.ellipse
+                ? fmt(c.ellipse.a, 4) + " / " + fmt(c.ellipse.b, 4)
+                : "—",
+              c.ellipse ? c.ellipse.angle + "°" : "—",
+            ];
+          })}
         />
       </>
     );
@@ -307,9 +415,11 @@ export default function Analysis({
   let bar =
     extra === "CRI samples"
       ? barSpec("CRI test sample", cr?.scores || [], scoreColors)
-      : extra === "Meter report"
-        ? barSpec("Instrument R index", [], scoreColors)
-        : barSpec("TM-30 hue bin", tm?.hue || [], scoreColors);
+      : extra === "Spectral bands"
+        ? spectralBandsSpec(rad?.bands)
+        : extra === "Meter report"
+          ? barSpec("Instrument R index", [], scoreColors)
+          : barSpec("TM-30 hue bin", tm?.hue || [], scoreColors);
   const reported = g.channels.filter(
     (c) => Object.keys(c.reportedScores || {}).length,
   );
@@ -358,6 +468,7 @@ export default function Analysis({
         }
       />
       <Metrics items={measure} />
+      <Metrics items={radiometry} />
       {g.recipes?.[s.recipe] && (
         <Table
           title="Datasheet reference"
@@ -395,19 +506,25 @@ export default function Analysis({
         <Plot
           small
           title="Chromaticity"
-          subtitle="CIE 1931 xy · white-point detail"
+          subtitle={
+            space === "xy"
+              ? "CIE 1931 xy · white-point detail"
+              : "CIE 1976 u′v′ · white-point detail"
+          }
           dark={dark}
           spec={compact}
         />
         <Plot
           small
-          title="Color rendering"
+          title={extra === "Spectral bands" ? "Spectral energy" : "Color rendering"}
           subtitle={
             extra === "CRI samples"
               ? "CIE R1–R14 + JIS R15"
-              : extra === "Meter report"
-                ? "Imported instrument values · individual channels"
-                : "Local fidelity by hue angle"
+              : extra === "Spectral bands"
+                ? "Share of radiant power across visible bands"
+                : extra === "Meter report"
+                  ? "Imported instrument values · individual channels"
+                  : "Local fidelity by hue angle"
           }
           dark={dark}
           spec={bar}
@@ -419,6 +536,7 @@ export default function Analysis({
             >
               <option>CRI samples</option>
               <option>TM-30</option>
+              <option>Spectral bands</option>
               {reported.length > 0 && <option>Meter report</option>}
             </select>
           }
@@ -426,30 +544,63 @@ export default function Analysis({
       </div>
       {extra === "TM-30" && tm?.hue && (
         <>
-          <Plot
-            small
-            title="Color vector graphic"
-            subtitle="Relative hue and chroma shifts, 16 hue bins"
-            dark={dark}
-            spec={{
-              series: [false, true].map((test) => ({
-                name: test ? "Test spectrum" : "Reference",
-                color: test ? "#4089ff" : "ink",
-                dash: test ? "" : "4 4",
-                data: Array.from({ length: 17 }, (_, j) => {
-                  let i = j % 16,
-                    t =
-                      ((i + 0.5) * 2 * Math.PI) / 16 + (test ? tm.shift[i] : 0),
-                    rr = test ? 1 + tm.chroma[i] : 1;
-                  return [rr * Math.cos(t), rr * Math.sin(t)];
-                }),
-              })),
-              xDomain: [-1.5, 1.5],
-              yDomain: [-1.5, 1.5],
-              equalScale: true,
-              height: 260,
-            }}
-          />
+          <div className="twocol">
+            <Plot
+              small
+              title="Color vector graphic"
+              subtitle="TM-30 relative hue and chroma shifts, 16 hue bins"
+              dark={dark}
+              spec={{
+                series: [false, true].map((test) => ({
+                  name: test ? "Test spectrum" : "Reference",
+                  color: test ? "#4089ff" : "ink",
+                  dash: test ? "" : "4 4",
+                  data: Array.from({ length: 17 }, (_, j) => {
+                    const i = j % 16,
+                      t = ((i + 0.5) * 2 * Math.PI) / 16,
+                      cos = Math.cos(t),
+                      sin = Math.sin(t);
+                    if (!test) return [cos, sin];
+                    const rr = 1 + tm.chroma[i],
+                      hs = tm.shift[i];
+                    return [rr * cos - hs * sin, rr * sin + hs * cos];
+                  }),
+                })),
+                xDomain: [-1.45, 1.45],
+                yDomain: [-1.45, 1.45],
+                equalScale: true,
+                hoverMode: "nearest",
+                height: 240,
+                xLabel: "CAM02-UCS normalized a′ · b′",
+              }}
+            />
+            <Plot
+              small
+              title="Local chroma shift"
+              subtitle="TM-30 Rcs,hj · percent saturation shift per hue bin"
+              dark={dark}
+              spec={{
+                series: [
+                  {
+                    name: "Chroma shift (%)",
+                    color: "#4089ff",
+                    type: "bar",
+                    colors: scoreColors,
+                    legend: false,
+                    data: tm.chroma.map((v, i) => [i + 1, v * 100]),
+                  },
+                ],
+                xDomain: [0.4, 16.6],
+                yDomain: [
+                  Math.min(-20, ...tm.chroma.map((v) => v * 100)) - 2,
+                  Math.max(20, ...tm.chroma.map((v) => v * 100)) + 2,
+                ],
+                xTicks: Array.from({ length: 16 }, (_, i) => i + 1),
+                height: 240,
+                xLabel: "TM-30 hue bin · % chroma shift",
+              }}
+            />
+          </div>
           <Table
             title="TM-30 local measures"
             head={["Hue bin", "Fidelity", "Chroma shift", "Hue shift"]}
@@ -521,6 +672,27 @@ function Targets({ g, s, ch, base, r, dark, model, applyBins, m, measure }) {
       }),
     [ranking, base, eg, r, s.flux, s.rangeMin, s.rangeMax],
   );
+  const sweepTemps = useMemo(() => {
+    const lo = s.rangeMin || 1600,
+      hi = s.rangeMax || 12000;
+    return Array.from({ length: 36 }, (_, j) =>
+      Math.round(lo + ((hi - lo) * j) / 35),
+    );
+  }, [s.rangeMin, s.rangeMax]);
+  const envelope = useMemo(
+    () => sweepTemps.map((t) => [t, maxFluxAt(ch, t, r)]),
+    [ch, sweepTemps, r],
+  );
+  const dutyCurves = useMemo(() => {
+    const region = reachable(ch, s.flux);
+    const solved = sweepTemps.map((t) => solve(ch, s.flux, t, r, region));
+    return g.channels.map((c, ci) => ({
+      name: c.name,
+      color: c.color,
+      data: sweepTemps.map((t, j) => [t, (solved[j].duties[ci] || 0) * 100]),
+    }));
+  }, [g.channels, ch, s.flux, sweepTemps, r]);
+  const targetErrUVP = deltaUVPrime(m.xy, whiteAt(s.target, r));
   return (
     <>
       <Plot
@@ -554,10 +726,67 @@ function Targets({ g, s, ch, base, r, dark, model, applyBins, m, measure }) {
           ["Requested", fmt(s.target, 0), "K"],
           ["Achieved", fmt(m.t, 0), "K"],
           ["Signed Duv", fmt(m.duv, 5)],
+          ["Δu′v′ to target", fmt(targetErrUVP, 4)],
           ["Delivered", fmt(m.total, 0), "lm"],
-          ["Combinations", fmt(ranking.count, 0)],
         ]}
       />
+      <div className="twocol">
+        <Plot
+          small
+          title="Max reachable flux"
+          subtitle="Maximum on-locus output across CCT at current drive limits"
+          dark={dark}
+          spec={{
+            series: [
+              {
+                name: "Max on-locus flux",
+                color: "#43c9a0",
+                area: true,
+                data: envelope,
+              },
+              {
+                name: "Target flux",
+                color: "ink",
+                dash: "4 4",
+                data: [
+                  [s.rangeMin || 1600, s.flux],
+                  [s.rangeMax || 12000, s.flux],
+                ],
+              },
+              {
+                name: "Active point",
+                color: "#f59e0b",
+                type: "dot",
+                data: [[s.target, m.total]],
+              },
+            ],
+            yDomain: [
+              0,
+              Math.max(s.flux, m.total, ...envelope.map((p) => p[1])) * 1.15 ||
+                100,
+            ],
+            xLabel: "Color temperature (K) · lm",
+            xUnit: "K",
+            height: 165,
+          }}
+        />
+        <Plot
+          small
+          title="Channel dimming curves"
+          subtitle={
+            "Solved output duty across CCT at " + fmt(s.flux, 0) + " lm"
+          }
+          dark={dark}
+          spec={{
+            series: dutyCurves,
+            yDomain: [0, 100],
+            yTicks: [0, 25, 50, 75, 100],
+            xLabel: "Requested CCT (K) · duty (%)",
+            xUnit: "K",
+            height: 165,
+          }}
+        />
+      </div>
       <Table
         title="Ranked bin combinations"
         sub={
@@ -604,12 +833,50 @@ function Targets({ g, s, ch, base, r, dark, model, applyBins, m, measure }) {
     </>
   );
 }
-function Driver({ g, s, drive, dark, packageLimit }) {
-  let rows = driverRows(g, s, drive),
+function Driver({ g, s, drive, ch, m, r, dark, packageLimit, electric }) {
+  const rows = electric || driverRows(g, s, drive),
     w = sum(rows.map((c) => c.w)),
+    supplyW = w / s.efficiency,
+    driverLossW = Math.max(0, supplyW - w),
     peak = packagePeak(rows, drive, s),
+    avgPkg = packageAvg(rows, drive, s),
     limit = packageLimit,
     spare = Math.min(...rows.map((c) => c.spare));
+  const hasThermal =
+    Boolean(g.packagePowerCurve) ||
+    g.channels.some((c) => c.fluxTempCoefficient || c.vfTempCoefficient);
+  const thermalSweep = useMemo(() => {
+    if (!hasThermal) return null;
+    const temps = [25, 35, 45, 55, 65, 75, 85, 95, 105];
+    const fluxData = [];
+    const powerData = [];
+    for (const temp of temps) {
+      const st = { ...s, temperature: temp };
+      const rws = driverRows(g, st, drive);
+      const totalFlux = sum(
+        g.channels.map((c, i) => {
+          const d = drive[i],
+            clamped = c.tempRange
+              ? Math.max(c.tempRange[0], Math.min(c.tempRange[1], temp))
+              : temp,
+            dt = clamped - (c.temp ?? g.temperature ?? 25),
+            baseDt =
+              (c.tempRange
+                ? Math.max(
+                    c.tempRange[0],
+                    Math.min(c.tempRange[1], s.temperature),
+                  )
+                : s.temperature) - (c.temp ?? g.temperature ?? 25),
+            curScale = Math.max(0, 1 + baseDt * (c.fluxTempCoefficient || 0)),
+            newScale = Math.max(0, 1 + dt * (c.fluxTempCoefficient || 0));
+          return curScale > 0 ? (ch[i].cap * d.duty * newScale) / curScale : 0;
+        }),
+      );
+      fluxData.push([temp, totalFlux]);
+      powerData.push([temp, sum(rws.map((x) => x.w))]);
+    }
+    return { fluxData, powerData };
+  }, [hasThermal, g, s, drive, ch]);
   return (
     <>
       <Plot
@@ -643,6 +910,9 @@ function Driver({ g, s, drive, dark, packageLimit }) {
           ],
           xDomain: [0.5, rows.length + 0.5],
           xTicks: rows.map((_, i) => i + 1),
+          xTickLabels: rows.map((v) =>
+            v.name.length > 14 ? v.name.slice(0, 13) + "…" : v.name,
+          ),
           yDomain: [
             0,
             Math.max(s.supply, ...rows.map((v) => v.max + s.headroom)) * 1.15,
@@ -653,8 +923,9 @@ function Driver({ g, s, drive, dark, packageLimit }) {
       <Metrics
         items={[
           ["LED power", fmt(w, 2), "W"],
-          ["Supply power", fmt(w / s.efficiency, 2), "W"],
-          ["Available supply", fmt(s.supply, 1), "V"],
+          ["Supply power", fmt(supplyW, 2), "W"],
+          ["Driver loss", fmt(driverLossW, 2), "W"],
+          ["LED efficacy", w > 0 ? fmt(m.total / w, 0) : "—", "lm/W"],
           ["Spare headroom", fmt(spare, 2), "V"],
         ]}
       />
@@ -666,13 +937,110 @@ function Driver({ g, s, drive, dark, packageLimit }) {
       )}
       {g.packageLimitW && (
         <p className={peak > limit ? "notice" : "footnote"}>
-          Simultaneous peak LED load {fmt(peak, 2)} W · published package limit{" "}
-          {fmt(limit, 2)} W per package.{" "}
+          Simultaneous peak LED load {fmt(peak, 2)} W · average package load{" "}
+          {fmt(avgPkg, 2)} W · published package limit {fmt(limit, 2)} W per
+          package.{" "}
           {peak > limit
             ? "Check package count, phase and thermal limits before applying."
             : ""}
         </p>
       )}
+      <div className="twocol">
+        <Plot
+          small
+          title="Power breakdown"
+          subtitle="Average electrical dissipation by channel and driver stage"
+          dark={dark}
+          spec={{
+            series: [
+              {
+                name: "Power (W)",
+                color: "#528ff4",
+                type: "bar",
+                colors: [...rows.map((c) => c.color), "#8392ae"],
+                legend: false,
+                data: [
+                  ...rows.map((v, i) => [i + 1, v.w]),
+                  [rows.length + 1, driverLossW],
+                ],
+              },
+            ],
+            xDomain: [0.4, rows.length + 1.6],
+            xTicks: [...rows.map((_, i) => i + 1), rows.length + 1],
+            xTickLabels: [
+              ...rows.map((v) =>
+                v.name.length > 10 ? v.name.slice(0, 9) + "…" : v.name,
+              ),
+              "Driver",
+            ],
+            yDomain: [
+              0,
+              Math.max(0.1, driverLossW, ...rows.map((v) => v.w)) * 1.15,
+            ],
+            height: 155,
+            xLabel: "Stage · watts (W)",
+          }}
+        />
+        {thermalSweep ? (
+          <Plot
+            small
+            title="Thermal flux sensitivity"
+            subtitle="Modeled luminous output vs junction / board temperature"
+            dark={dark}
+            spec={{
+              series: [
+                {
+                  name: "Luminous flux (lm)",
+                  color: "#ff914d",
+                  area: true,
+                  data: thermalSweep.fluxData,
+                },
+                {
+                  name: "Active temperature",
+                  color: "ink",
+                  type: "dot",
+                  data: [[s.temperature, m.total]],
+                },
+              ],
+              xDomain: [25, 105],
+              yDomain: [
+                0,
+                Math.max(10, ...thermalSweep.fluxData.map((p) => p[1])) * 1.15,
+              ],
+              xLabel: "Temperature (°C) · lm",
+              xUnit: "°C",
+              height: 155,
+            }}
+          />
+        ) : (
+          <Plot
+            small
+            title="Channel luminous share"
+            subtitle="Delivered flux per channel at active drive"
+            dark={dark}
+            spec={{
+              series: [
+                {
+                  name: "Flux (lm)",
+                  color: "#43c9a0",
+                  type: "bar",
+                  colors: rows.map((c) => c.color),
+                  legend: false,
+                  data: rows.map((_, i) => [i + 1, m.fluxes[i]]),
+                },
+              ],
+              xDomain: [0.4, rows.length + 0.6],
+              xTicks: rows.map((_, i) => i + 1),
+              xTickLabels: rows.map((v) =>
+                v.name.length > 10 ? v.name.slice(0, 9) + "…" : v.name,
+              ),
+              yDomain: [0, Math.max(1, ...m.fluxes) * 1.15],
+              height: 155,
+              xLabel: "Channel · lumens (lm)",
+            }}
+          />
+        )}
+      </div>
       <Table
         title="Output setpoints"
         sub="¹ Maximum per output assumes balanced parallel strings and each emitter’s stated current rating. Current and temperature scaling use profile curves or a linear flux estimate. Vf uses the test point, current curve and thermal coefficient where available."
@@ -801,34 +1169,56 @@ function Flicker({ g, s, drive, ch, dark, capture, setCapture }) {
       />
       <Metrics
         items={[
-          ["Mean output", fmt(st.mean, 1), capture ? "a.u." : "lm"],
           ["Modulation", fmt(st.mod, 1), "%"],
           ["Flicker index", fmt(st.index, 3)],
-          [capture ? "Strongest frequency" : "Carrier", fmt(freq, 1), "Hz"],
+          [capture ? "Strongest freq" : "Carrier", fmt(freq, 1), "Hz"],
           ["SVM estimate", hasSvm && st.mean > 0 ? fmt(svm(peaks), 3) : "—"],
+          ["IEEE 1789", ieee1789Status(freq, st.mod) || "—"],
         ]}
       />
       <div className="twocol">
         <Plot
           small
           title="Harmonic spectrum"
-          subtitle="Peak amplitude relative to DC"
+          subtitle="Peak amplitude relative to DC (%) and CIE TN 006 SVM threshold"
           dark={dark}
           spec={{
             series: [
               {
-                name: "Modulation",
+                name: "Harmonic (%)",
                 color: "#5b90ef",
                 type: "bar",
                 data: peaks.slice(0, 24).map((p) => [p.f, 100 * p.amp]),
               },
+              ...(peaks.length
+                ? [
+                    {
+                      name: "SVM threshold T(f)",
+                      color: "#efa74d",
+                      dash: "4 3",
+                      weight: 1.5,
+                      data: Array.from({ length: 40 }, (_, i) => {
+                        const maxF = Math.min(
+                            2000,
+                            Math.max(
+                              200,
+                              peaks.slice(0, 24).at(-1)?.f || 2000,
+                            ),
+                          ),
+                          f = 40 + ((maxF - 40) * i) / 39;
+                        return [f, Math.min(200, 100 * threshold(f))];
+                      }),
+                    },
+                  ]
+                : []),
             ],
             yDomain: [
               0,
-              Math.max(1, ...peaks.slice(0, 24).map((p) => 100 * p.amp)),
+              Math.max(10, ...peaks.slice(0, 24).map((p) => 100 * p.amp)) * 1.1,
             ],
             xLabel: "Frequency (Hz)",
-            height: 150,
+            xUnit: "Hz",
+            height: 155,
             empty: "Steady output · no AC components",
           }}
         />
@@ -867,6 +1257,7 @@ function Flicker({ g, s, drive, ch, dark, capture, setCapture }) {
                 [89.9, 2.2475],
                 [90, 7.2],
                 [1250, 100],
+                [Math.max(3200, freq || 0), 100],
               ],
             },
             {
@@ -877,6 +1268,7 @@ function Flicker({ g, s, drive, ch, dark, capture, setCapture }) {
                 [89.9, 0.899],
                 [90, 2.9997],
                 [3000, 100],
+                [Math.max(3200, freq || 0), 100],
               ],
             },
             {
@@ -888,8 +1280,9 @@ function Flicker({ g, s, drive, ch, dark, capture, setCapture }) {
           ],
           xDomain: [0, Math.max(3200, freq || 0)],
           yDomain: [0, 100],
-          height: 120,
+          height: 130,
           xLabel: "Frequency (Hz) · modulation (%)",
+          xUnit: "Hz",
         }}
       />
     </>

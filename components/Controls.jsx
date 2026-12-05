@@ -17,6 +17,7 @@ import {
   validateGroup,
   instrumentScores,
 } from "../lib/data";
+import { analogCurrent } from "../lib/calibration";
 export function Numeric({ label, value, min, max, step = 1, onChange }) {
   const [input, setInput] = useState(String(value));
   useEffect(
@@ -358,7 +359,12 @@ export function Sidebar({
             </div>
             <div className="channel-drive">
               <span>
-                {d.series * d.parallel} × {d.ma.toFixed(0)} mA
+                {d.series * d.parallel} ×{" "}
+                {(s.modulation === "Analog"
+                  ? analogCurrent(c, d.ma, d.duty)
+                  : d.ma
+                ).toFixed(s.modulation === "Analog" && d.duty < 1 ? 1 : 0)}{" "}
+                mA
               </span>
               <strong>{(d.duty * 100).toFixed(auto ? 1 : 0)}%</strong>
             </div>
@@ -516,15 +522,21 @@ export function Sidebar({
                   unit="%"
                   onChange={(v) => update({ efficiency: v / 100 })}
                 />
-                <NumberBox
-                  label="Temperature"
-                  value={s.temperature}
-                  min={-40}
-                  max={125}
-                  unit="°C"
-                  onChange={(v) => update({ temperature: v })}
-                />
               </>
+            )}
+            {(tab === "Driver" ||
+              g.packagePowerCurve ||
+              g.channels.some(
+                (c) => c.fluxTempCoefficient || c.vfTempCoefficient,
+              )) && (
+              <NumberBox
+                label="Temperature"
+                value={s.temperature}
+                min={-40}
+                max={125}
+                unit="°C"
+                onChange={(v) => update({ temperature: v })}
+              />
             )}
             {tab === "Target CCT" && (
               <Select
@@ -543,7 +555,7 @@ export function Sidebar({
         {g.recipes?.length > 0 && (
           <Select
             label="Reference recipe"
-            value=""
+            value={s.recipe ?? ""}
             options={[["", "Choose…"], ...g.recipes.map((v, i) => [i, v.name])]}
             onChange={(v) => {
               if (v !== "") onPreset(Number(v));
