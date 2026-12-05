@@ -28,7 +28,7 @@ import {
   validateGroup,
 } from "../lib/data";
 import { referenceTables, channelData, mix, cct } from "../lib/color";
-import { solve } from "../lib/solver";
+import { solve, closerFlux } from "../lib/solver";
 import { driverRows, packagePeak } from "../lib/views";
 import { readWave } from "../lib/flicker";
 const tabs = [
@@ -325,6 +325,10 @@ function Workbench({ data }) {
       }),
     });
   }
+  const reducedFlux =
+    sol?.error > 0.001
+      ? closerFlux(ch, s.flux, s.target, r, sol.error)
+      : null;
   const electric = driverRows(g, s, drive),
     headroom = Math.min(...electric.map((c) => c.spare)),
     peak = packagePeak(electric, drive, s),
@@ -522,6 +526,22 @@ function Workbench({ data }) {
             >
               <X size={14} />
             </button>
+          </div>
+        )}
+        {auto && sol.error > 0.001 && (
+          <div className="notice dismiss" role="status">
+            <span>
+              Requested {s.target.toLocaleString()} K. Achieved{" "}
+              {Math.round(m.t).toLocaleString()} K at{" "}
+              {Math.round(m.total).toLocaleString()} lm. Distance to target in
+              CIE 1960 uv is {sol.error.toFixed(4)}.
+              {reducedFlux !== null && " Lower output allows a closer match."}
+            </span>
+            {reducedFlux !== null && (
+              <button onClick={() => update({ flux: reducedFlux })}>
+                Use {reducedFlux.toLocaleString()} lm
+              </button>
+            )}
           </div>
         )}
         {auto && sol.shortfall > 0.1 && (

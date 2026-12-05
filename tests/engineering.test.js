@@ -25,7 +25,7 @@ import {
   whiteXYZ,
   toUV,
 } from "../lib/color.js";
-import { solve, rankBins } from "../lib/solver.js";
+import { solve, rankBins, closerFlux } from "../lib/solver.js";
 import { driverRows, packagePeak } from "../lib/views.js";
 import {
   readWave,
@@ -205,4 +205,16 @@ test("frequency weighting and flickermeter instantaneous scaling", () => {
   );
   close(result.peak, 1, 0.003);
   assert.ok(result.pst > 0.7 && result.pst < 0.72);
+});
+
+test("lower flux recovers a warm mix when the warm channel saturates", () => {
+  const target = 2200;
+  const channels = [
+    { cap: 25, point: whiteAt(target, ref) },
+    { cap: 100, point: whiteAt(5000, ref) },
+  ];
+  const bright = solve(channels, 80, target, ref);
+  const flux = closerFlux(channels, 80, target, ref, bright.error);
+  assert.ok(flux >= 25 && flux < 80);
+  assert.ok(solve(channels, flux, target, ref).error <= 0.001);
 });
