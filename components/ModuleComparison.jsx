@@ -1,9 +1,9 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Analysis from "./Analysis";
 import Plot from "./Plot";
 import { initialSettings, sum, waves } from "../lib/data";
-import { channelData, mix } from "../lib/color";
+import { channelData, cri, mix } from "../lib/color";
 import { solveBlackbody } from "../lib/solver";
 import { driverRows, packagePeak } from "../lib/views";
 
@@ -90,6 +90,110 @@ function shape(power) {
   };
 }
 
+const summaryTargets = [1800, 2200, 2700, 3500, 4000, 5700];
+const format = (value, digits = 0) =>
+  Number.isFinite(value)
+    ? value.toLocaleString(undefined, {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      })
+    : "—";
+
+function ModuleSpecs({ groups, refs, flux }) {
+  const rows = useMemo(
+    () =>
+      summaryTargets.flatMap((target) => compare(groups, refs, target, flux)),
+    [groups, refs, flux],
+  );
+  const [rendition, setRendition] = useState(null);
+  useEffect(() => {
+    const worker = new Worker("/rendition-worker.js", { type: "module" });
+    let active = true;
+    worker.onmessage = ({ data }) => {
+      if (active)
+        setRendition((current) => ({
+          rows,
+          results: {
+            ...(current?.rows === rows ? current.results : {}),
+            [data.id]: data,
+          },
+        }));
+    };
+    rows.forEach(({ m }, id) => {
+      if (m.complete && Math.abs(m.duv) < 0.05)
+        worker.postMessage({ id, spd: m.s });
+    });
+    return () => {
+      active = false;
+      worker.terminate();
+    };
+  }, [rows]);
+
+  return (
+    <div className="panel table-wrap">
+      <h2>Module specs by target CCT</h2>
+      <p>
+        Modeled blackbody-priority mixes at the current {format(flux)} lm
+        ceiling. Current is total per driver output. Driver power includes the
+        modeled driver efficiency.
+      </p>
+      <div className="scroll">
+        <table aria-label="Module specs by target CCT">
+          <thead>
+            <tr>
+              <th>Target</th>
+              <th>Module</th>
+              <th>Achieved</th>
+              <th>Duv</th>
+              <th>Output</th>
+              <th>Ra / R9</th>
+              <th>Rf / Rg</th>
+              <th>Driver power</th>
+              <th>Output currents</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ label, g, s, m, electric }, i) => {
+              const rendering =
+                m.complete && Math.abs(m.duv) < 0.05
+                  ? cri(m.s, m.t, refs)
+                  : null;
+              const tm = rendition?.rows === rows ? rendition.results[i] : null;
+              return (
+                <tr key={g.id + s.target}>
+                  <th scope="row">{format(s.target)} K</th>
+                  <td>{label}</td>
+                  <td>{m.t ? format(m.t) + " K" : "—"}</td>
+                  <td>{format(m.duv, 4)}</td>
+                  <td>{format(m.total)} lm</td>
+                  <td>
+                    {format(rendering?.ra)} / {format(rendering?.scores[8])}
+                  </td>
+                  <td>
+                    {format(tm?.rf)} / {format(tm?.rg)}
+                  </td>
+                  <td>
+                    {format(
+                      sum(electric.map((row) => row.w)) / s.efficiency,
+                      1,
+                    )}{" "}
+                    W
+                  </td>
+                  <td>
+                    {electric
+                      .map((row) => row.name + " " + format(row.avg, 1) + " mA")
+                      .join(" · ")}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function ModuleComparison({ groups, refs, dark, target, flux }) {
   const [absolute, setAbsolute] = useState(false);
   const modules = useMemo(
@@ -109,6 +213,7 @@ export default function ModuleComparison({ groups, refs, dark, target, flux }) {
         Both modules prioritize the blackbody target at{" "}
         {target.toLocaleString()} K, up to {flux.toLocaleString()} lm.
       </p>
+      <ModuleSpecs groups={groups} refs={refs} flux={flux} />
       <Plot
         title="Module spectral overlay"
         subtitle={
