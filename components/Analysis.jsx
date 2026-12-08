@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState, useEffect, useRef } from "react";
+import { macAdamSteps } from "../lib/gamut";
 import Plot, { download } from "./Plot";
 import { NumberBox, Select } from "./Controls";
 import { waves, sum } from "../lib/data";
@@ -170,6 +171,7 @@ export default function Analysis({
     ["Luminous flux", fmt(m.total, 0), "lm"],
     ["CCT", fmt(m.t, 0), "K"],
     ["Duv", fmt(m.duv, 4)],
+    ["MacAdam steps (est.)", fmt(macAdamSteps(m.xy, targetXY, r.ellipses), 2)],
     ["CRI Ra / R9", fmt(cr?.ra) + " / " + fmt(cr?.scores?.[8], 0)],
     ["TM-30 Rf / Rg", fmt(tm?.rf, 0) + " / " + fmt(tm?.rg, 0)],
   ];
@@ -372,7 +374,7 @@ export default function Analysis({
           }
         />
         <Metrics items={measure} />
-      <Metrics items={radiometry} />
+        <Metrics items={radiometry} />
         <Table
           title="Emitter bins"
           sub="Bin coordinates use the selected profile. Rendering scores require bin-specific spectra."
@@ -516,7 +518,9 @@ export default function Analysis({
         />
         <Plot
           small
-          title={extra === "Spectral bands" ? "Spectral energy" : "Color rendering"}
+          title={
+            extra === "Spectral bands" ? "Spectral energy" : "Color rendering"
+          }
           subtitle={
             extra === "CRI samples"
               ? "CIE R1–R14 + JIS R15"
@@ -1200,10 +1204,7 @@ function Flicker({ g, s, drive, ch, dark, capture, setCapture }) {
                       data: Array.from({ length: 40 }, (_, i) => {
                         const maxF = Math.min(
                             2000,
-                            Math.max(
-                              200,
-                              peaks.slice(0, 24).at(-1)?.f || 2000,
-                            ),
+                            Math.max(200, peaks.slice(0, 24).at(-1)?.f || 2000),
                           ),
                           f = 40 + ((maxF - 40) * i) / 39;
                         return [f, Math.min(200, 100 * threshold(f))];

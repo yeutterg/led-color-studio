@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import Analysis from "./Analysis";
 import Plot from "./Plot";
 import { initialSettings, sum, waves } from "../lib/data";
-import { channelData, cri, mix } from "../lib/color";
+import { channelData, cri, mix, whiteAt } from "../lib/color";
+import { macAdamSteps } from "../lib/gamut";
 import { solveBlackbody } from "../lib/solver";
 import { driverRows, packagePeak } from "../lib/views";
 
@@ -135,7 +136,8 @@ function ModuleSpecs({ groups, refs, flux }) {
       <p>
         Modeled blackbody-priority mixes at the current {format(flux)} lm
         ceiling. Current is total per driver output. Driver power includes the
-        modeled driver efficiency.
+        modeled driver efficiency. MacAdam steps estimate the distance from the
+        target using the nearest 1942 reference ellipse.
       </p>
       <div className="scroll">
         <table aria-label="Module specs by target CCT">
@@ -145,6 +147,7 @@ function ModuleSpecs({ groups, refs, flux }) {
               <th>Module</th>
               <th>Achieved</th>
               <th>Duv</th>
+              <th>MacAdam steps (est.)</th>
               <th>Output</th>
               <th>Ra / R9</th>
               <th>Rf / Rg</th>
@@ -165,6 +168,16 @@ function ModuleSpecs({ groups, refs, flux }) {
                   <td>{label}</td>
                   <td>{m.t ? format(m.t) + " K" : "—"}</td>
                   <td>{format(m.duv, 4)}</td>
+                  <td>
+                    {format(
+                      macAdamSteps(
+                        m.xy,
+                        whiteAt(s.target, refs),
+                        refs.ellipses,
+                      ),
+                      2,
+                    )}
+                  </td>
                   <td>{format(m.total)} lm</td>
                   <td>
                     {format(rendering?.ra)} / {format(rendering?.scores[8])}

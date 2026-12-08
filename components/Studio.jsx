@@ -220,6 +220,28 @@ function Workbench({ data }) {
     }),
     [raw, range],
   );
+  const fluxMax = useMemo(() => {
+    const capacity = sum(ch.map((channel) => channel.cap));
+    if (tab !== "Compare modules")
+      return Math.ceil(Math.max(capacity, s.flux, 1));
+    const designs =
+      groups.find((group) => group.liveModuleComparison)
+        ?.liveModuleComparison || [];
+    const capacities = designs.flatMap(({ group: id, temperature, drives }) => {
+      const group = groups.find((candidate) => candidate.id === id);
+      if (!group || drives.length !== group.channels.length) return [];
+      const settings = initialSettings(group);
+      settings.temperature = temperature;
+      settings.drive = settings.drive.map((drive, index) => ({
+        ...drive,
+        ...drives[index],
+      }));
+      return [
+        sum(channelData(group, settings, r).map((channel) => channel.cap)),
+      ];
+    });
+    return Math.ceil(Math.max(s.flux, capacity, ...capacities, 1));
+  }, [tab, ch, s.flux, groups, r]);
   const auto = s.mode === "Auto",
     sol = useMemo(
       () => (auto ? solveBlackbody(ch, s.flux, s.target, r) : null),
@@ -469,7 +491,10 @@ function Workbench({ data }) {
             </button>
           ))}
         </nav>
-        <section className="target panel" aria-label="Live CCT and flux controls">
+        <section
+          className="target panel"
+          aria-label="Live CCT and flux controls"
+        >
           <div className="target-title">
             <small>Target CCT</small>
             <label>
@@ -519,26 +544,48 @@ function Workbench({ data }) {
               </div>
             </div>
           )}
-          <label className="flux">
-            <small>Target flux</small>
-            <div>
+          <div className="flux-control">
+            <label className="flux">
+              <small>Target flux</small>
+              <div>
+                <input
+                  aria-label="Target flux"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={s.flux}
+                  onChange={(e) => {
+                    if (e.target.value !== "")
+                      update({
+                        flux: Math.max(0, Number(e.target.value)),
+                        mode: "Auto",
+                      });
+                  }}
+                />
+                <em>lm</em>
+              </div>
+            </label>
+            <div className="temperature flux-slider">
               <input
-                aria-label="Target flux"
-                type="number"
+                aria-label="Target lumens slider"
+                type="range"
                 min={0}
+                max={fluxMax}
                 step="any"
                 value={s.flux}
-                onChange={(e) => {
-                  if (e.target.value !== "")
-                    update({
-                      flux: Math.max(0, Number(e.target.value)),
-                      mode: "Auto",
-                    });
-                }}
+                onChange={(e) =>
+                  update({
+                    flux: Math.round(Number(e.target.value)),
+                    mode: "Auto",
+                  })
+                }
               />
-              <em>lm</em>
+              <div>
+                <span>0 lm</span>
+                <span>{fluxMax.toLocaleString()} lm</span>
+              </div>
             </div>
-          </label>
+          </div>
         </section>
         {msg && (
           <div className="notice dismiss" role="status">

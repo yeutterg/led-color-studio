@@ -1036,3 +1036,25 @@ textarea {
 .module-results > .results {
   min-width: 0;
 }
+
+.flux-control {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.flux-slider input[type="range"] {
+  background: linear-gradient(90deg, var(--line), #5e9def);
+}
+@media (max-width: 700px) {
+  .workspace {
+    padding-bottom: calc(174px + env(safe-area-inset-bottom));
+  }
+  .flux-control {
+    grid-column: 1 / -1;
+  }
+  .flux-slider {
+    padding-top: 0;
+  }
+}
