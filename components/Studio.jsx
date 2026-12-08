@@ -29,7 +29,7 @@ import {
   validateGroup,
 } from "../lib/data";
 import { referenceTables, channelData, mix, cct } from "../lib/color";
-import { solve, closerFlux } from "../lib/solver";
+import { solveBlackbody } from "../lib/solver";
 import { driverRows, packagePeak } from "../lib/views";
 import { readWave } from "../lib/flicker";
 const tabs = [
@@ -75,7 +75,7 @@ function restored(g, input) {
   s.lux = Math.max(0, s.lux);
   s.efficiency = clamp(s.efficiency, 0.01, 1);
   s.ripple = clamp(s.ripple, 0, 100);
-  s.mode = input.mode === "Auto" ? "Auto" : "Manual";
+  s.mode = input.mode === "Manual" ? "Manual" : "Auto";
   s.modulation = input.modulation === "Analog" ? "Analog" : "PWM";
   s.drive = s.drive.map((d, i) => {
     let v = input.drive[i] || {},
@@ -222,7 +222,7 @@ function Workbench({ data }) {
   );
   const auto = s.mode === "Auto",
     sol = useMemo(
-      () => (auto ? solve(ch, s.flux, s.target, r) : null),
+      () => (auto ? solveBlackbody(ch, s.flux, s.target, r) : null),
       [auto, ch, s.flux, s.target, r],
     );
   const drive = useMemo(
@@ -338,8 +338,6 @@ function Workbench({ data }) {
       }),
     });
   }
-  const reducedFlux =
-    sol?.error > 0.001 ? closerFlux(ch, s.flux, s.target, r, sol.error) : null;
   const electric = driverRows(g, s, drive),
     headroom = Math.min(...electric.map((c) => c.spare)),
     peak = packagePeak(electric, drive, s),
@@ -561,19 +559,15 @@ function Workbench({ data }) {
               {Math.round(m.t).toLocaleString()} K at{" "}
               {Math.round(m.total).toLocaleString()} lm. Distance to target in
               CIE 1960 uv is {sol.error.toFixed(4)}.
-              {reducedFlux !== null && " Lower output allows a closer match."}
             </span>
-            {reducedFlux !== null && (
-              <button onClick={() => update({ flux: reducedFlux })}>
-                Use {reducedFlux.toLocaleString()} lm
-              </button>
-            )}
           </div>
         )}
         {tab !== "Compare modules" && auto && sol.shortfall > 0.1 && (
           <p className="notice">
-            The loaded channels can deliver {Math.round(m.total)} lm at these
-            current limits. Requested flux is {s.flux} lm.
+            {sol.colorLimited
+              ? "Blackbody priority reduced output to"
+              : "Available output is"}{" "}
+            {Math.round(m.total)} lm. Requested flux is {s.flux} lm.
           </p>
         )}
         {tab !== "Compare modules" && packageLimit && peak > packageLimit && (

@@ -4,7 +4,7 @@ import Analysis from "./Analysis";
 import Plot from "./Plot";
 import { initialSettings, sum, waves } from "../lib/data";
 import { channelData, mix } from "../lib/color";
-import { solve } from "../lib/solver";
+import { solveBlackbody } from "../lib/solver";
 import { driverRows, packagePeak } from "../lib/views";
 
 const colors = ["#559df4", "#ef9e42"];
@@ -29,12 +29,50 @@ function compare(groups, refs, target, flux) {
       };
       s.drive = s.drive.map((d, i) => ({ ...d, ...drives[i] }));
       const ch = channelData(g, s, refs);
-      const sol = solve(ch, flux, target, refs);
-      const drive = s.drive.map((d, i) => ({ ...d, duty: sol.duties[i] }));
-      const m = mix(ch, sol.duties, refs);
-      const electric = driverRows(g, s, drive);
+      const sol = solveBlackbody(ch, flux, target, refs);
+      const outputs = (scale) => {
+        const drive = s.drive.map((d, i) => ({
+          ...d,
+          duty: sol.duties[i] * scale,
+        }));
+        return { drive, electric: driverRows(g, s, drive) };
+      };
+      let { drive, electric } = outputs(1);
+      const allowed = ({ drive, electric }) =>
+        (!g.packageLimitW ||
+          packagePeak(electric, drive, s) <= g.packageLimitW) &&
+        electric.every((row, i) => !drive[i].duty || row.spare >= 0);
+      const electricalLimited = !allowed({ drive, electric });
+      if (electricalLimited) {
+        let low = 0;
+        let high = 1;
+        for (let i = 0; i < 24; i++) {
+          const mid = (low + high) / 2;
+          if (allowed(outputs(mid))) low = mid;
+          else high = mid;
+        }
+        ({ drive, electric } = outputs(low));
+      }
+      const m = mix(
+        ch,
+        drive.map((d) => d.duty),
+        refs,
+      );
       const peakLoad = g.packageLimitW ? packagePeak(electric, drive, s) : null;
-      return [{ label, g, s, ch, sol, drive, m, electric, peakLoad }];
+      return [
+        {
+          label,
+          g,
+          s,
+          ch,
+          sol,
+          drive,
+          m,
+          electric,
+          peakLoad,
+          electricalLimited,
+        },
+      ];
     },
   );
 }
@@ -68,9 +106,8 @@ export default function ModuleComparison({ groups, refs, dark, target, flux }) {
   return (
     <div className="results">
       <p className="notice">
-        Both modules solve for {target.toLocaleString()} K and{" "}
-        {flux.toLocaleString()} lm using their configured wiring and current
-        ceilings.
+        Both modules prioritize the blackbody target at{" "}
+        {target.toLocaleString()} K, up to {flux.toLocaleString()} lm.
       </p>
       <Plot
         title="Module spectral overlay"
@@ -109,7 +146,18 @@ export default function ModuleComparison({ groups, refs, dark, target, flux }) {
       />
       <div className="twocol module-results">
         {modules.map(
-          ({ label, g, s, ch, sol, drive, m, electric, peakLoad }) => {
+          ({
+            label,
+            g,
+            s,
+            ch,
+            sol,
+            drive,
+            m,
+            electric,
+            peakLoad,
+            electricalLimited,
+          }) => {
             const flatness = shape(m.s);
             return (
               <section className="results" key={g.id} aria-label={label}>
@@ -122,9 +170,14 @@ export default function ModuleComparison({ groups, refs, dark, target, flux }) {
                       : "Distance to target in CIE 1960 uv: " +
                         sol.error.toFixed(4)}
                   </p>
-                  {sol.shortfall > 0.1 && (
+                  {flux - m.total > 0.1 && (
                     <p role="status">
-                      {Math.round(sol.shortfall)} lm below requested output.
+                      {Math.round(flux - m.total)} lm below requested output.{" "}
+                      {electricalLimited
+                        ? "Output reduced to stay within electrical limits."
+                        : sol.colorLimited
+                          ? "Output reduced for a closer blackbody match."
+                          : ""}
                     </p>
                   )}
                   {peakLoad > g.packageLimitW && (
@@ -148,6 +201,29 @@ export default function ModuleComparison({ groups, refs, dark, target, flux }) {
                       {(100 * flatness.cyan).toFixed(1)}% of peak (480–500 nm)
                     </p>
                   )}
+                </div>
+                <div className="panel table-wrap">
+                  <h2>Driver setpoints</h2>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Channel</th>
+                        <th>Wiring</th>
+                        <th>Output current</th>
+                        <th>String voltage</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {electric.map((row) => (
+                        <tr key={row.name}>
+                          <td>{row.name}</td>
+                          <td>{row.wiring}</td>
+                          <td>{row.avg.toFixed(1)} mA</td>
+                          <td>{row.volts.toFixed(2)} V</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
                 <Analysis
                   tab="Spectral mixer"

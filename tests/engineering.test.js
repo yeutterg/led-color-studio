@@ -28,7 +28,7 @@ import {
   deltaUVPrime,
   ALPHA_D65_K,
 } from "../lib/color.js";
-import { solve, rankBins, closerFlux, maxFluxAt } from "../lib/solver.js";
+import { solve, rankBins, closerFlux, solveBlackbody, maxFluxAt } from "../lib/solver.js";
 import { driverRows, packagePeak, packageAvg } from "../lib/views.js";
 import {
   readWave,
@@ -281,4 +281,17 @@ test("IEEE 1789 risk classification, radiometric bands, α-opic irradiance, and 
     rows.reduce((a, r, i) => a + r.packageW * s.drive[i].duty, 0),
     1e-9,
   );
+});
+
+test("automatic mixing preserves the blackbody match before brightness", () => {
+  const target = 2200;
+  const channels = [
+    { cap: 25, point: whiteAt(target, ref) },
+    { cap: 100, point: whiteAt(5000, ref) },
+  ];
+  const match = solveBlackbody(channels, 80, target, ref);
+  assert.ok(match.colorLimited);
+  assert.ok(match.error < 0.0000011);
+  assert.ok(Math.abs(match.shortfall - 55) < 0.01);
+  assert.equal(initialSettings(demoGroup()).mode, "Auto");
 });
