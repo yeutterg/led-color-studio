@@ -505,20 +505,22 @@ function Workbench({ data }) {
               <span>{range[1].toLocaleString()} K</span>
             </div>
           </div>
-          <div className="mode">
-            <small>Mix mode</small>
-            <div className="seg">
-              {["Manual", "Auto"].map((v) => (
-                <button
-                  key={v}
-                  aria-pressed={s.mode === v}
-                  onClick={() => update({ mode: v, drive })}
-                >
-                  {v}
-                </button>
-              ))}
+          {tab !== "Compare modules" && (
+            <div className="mode">
+              <small>Mix mode</small>
+              <div className="seg">
+                {["Manual", "Auto"].map((v) => (
+                  <button
+                    key={v}
+                    aria-pressed={s.mode === v}
+                    onClick={() => update({ mode: v, drive })}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
           <label className="flux">
             <small>Target flux</small>
             <div>
@@ -552,7 +554,7 @@ function Workbench({ data }) {
             </button>
           </div>
         )}
-        {auto && sol.error > 0.001 && (
+        {tab !== "Compare modules" && auto && sol.error > 0.001 && (
           <div className="notice dismiss" role="status">
             <span>
               Requested {s.target.toLocaleString()} K. Achieved{" "}
@@ -568,13 +570,13 @@ function Workbench({ data }) {
             )}
           </div>
         )}
-        {auto && sol.shortfall > 0.1 && (
+        {tab !== "Compare modules" && auto && sol.shortfall > 0.1 && (
           <p className="notice">
             The loaded channels can deliver {Math.round(m.total)} lm at these
             current limits. Requested flux is {s.flux} lm.
           </p>
         )}
-        {packageLimit && peak > packageLimit && (
+        {tab !== "Compare modules" && packageLimit && peak > packageLimit && (
           <div className="notice dismiss">
             Package peak load {peak.toFixed(2)} W exceeds the{" "}
             {packageLimit.toFixed(2)} W rating at this setting.
@@ -595,14 +597,20 @@ function Workbench({ data }) {
             </button>
           </div>
         )}
-        {headroom < 0 && tab !== "Driver" && (
+        {headroom < 0 && tab !== "Driver" && tab !== "Compare modules" && (
           <p className="notice">
             Requested drive needs {(-headroom).toFixed(1)} V more supply
             headroom. See Driver for each output.
           </p>
         )}
         {tab === "Compare modules" ? (
-          <ModuleComparison groups={groups} refs={r} dark={dark} />
+          <ModuleComparison
+            groups={groups}
+            refs={r}
+            dark={dark}
+            target={s.target}
+            flux={s.flux}
+          />
         ) : (
           <div className="bench">
             <Sidebar

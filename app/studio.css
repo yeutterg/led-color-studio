@@ -1007,3 +1007,15 @@ textarea {
     gap: 8px;
   }
 }
+
+.module-results .twocol {
+  grid-template-columns: minmax(0, 1fr);
+}
+.module-results .metrics {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  row-gap: 12px;
+}
+.module-results > .results {
+  min-width: 0;
+}
