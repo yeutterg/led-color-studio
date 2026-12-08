@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import Analysis from "./Analysis";
+import ModuleComparison from "./ModuleComparison";
 import { Dialog, Library, Sidebar, Numeric } from "./Controls";
 import {
   clamp,
@@ -33,6 +34,7 @@ import { driverRows, packagePeak } from "../lib/views";
 import { readWave } from "../lib/flicker";
 const tabs = [
   ["Spectral mixer", SlidersHorizontal],
+  ["Compare modules", Activity],
   ["Target CCT", Target],
   ["Color & bins", Waypoints],
   ["Visual response", ScanLine],
@@ -337,9 +339,7 @@ function Workbench({ data }) {
     });
   }
   const reducedFlux =
-    sol?.error > 0.001
-      ? closerFlux(ch, s.flux, s.target, r, sol.error)
-      : null;
+    sol?.error > 0.001 ? closerFlux(ch, s.flux, s.target, r, sol.error) : null;
   const electric = driverRows(g, s, drive),
     headroom = Math.min(...electric.map((c) => c.spare)),
     peak = packagePeak(electric, drive, s),
@@ -601,50 +601,54 @@ function Workbench({ data }) {
             headroom. See Driver for each output.
           </p>
         )}
-        <div className="bench">
-          <Sidebar
-            group={g}
-            settings={s}
-            {...{
-              drive,
-              tab,
-              update,
-              channel,
-              auto,
-              model,
-              setModel,
-              overlay,
-              setOverlay,
-            }}
-            onLibrary={() => setDialog("library")}
-            onWave={() => waveFile.current.click()}
-            onPreset={setPreset}
-          />
-          <div className="results">
-            <Analysis
+        {tab === "Compare modules" ? (
+          <ModuleComparison groups={groups} refs={r} dark={dark} />
+        ) : (
+          <div className="bench">
+            <Sidebar
+              group={g}
+              settings={s}
               {...{
-                tab,
-                g,
-                s,
                 drive,
-                ch,
-                base,
-                m,
-                r,
-                dark,
-                overlay,
+                tab,
+                update,
+                channel,
+                auto,
                 model,
-                applyBins,
-                capture,
-                setCapture,
-                packageLimit,
-                electric,
-                sol,
+                setModel,
+                overlay,
+                setOverlay,
               }}
-              comparison={snapshot}
+              onLibrary={() => setDialog("library")}
+              onWave={() => waveFile.current.click()}
+              onPreset={setPreset}
             />
+            <div className="results">
+              <Analysis
+                {...{
+                  tab,
+                  g,
+                  s,
+                  drive,
+                  ch,
+                  base,
+                  m,
+                  r,
+                  dark,
+                  overlay,
+                  model,
+                  applyBins,
+                  capture,
+                  setCapture,
+                  packageLimit,
+                  electric,
+                  sol,
+                }}
+                comparison={snapshot}
+              />
+            </div>
           </div>
-        </div>
+        )}
         <footer>
           <span>
             <CircleDot size={12} /> Local simulation
