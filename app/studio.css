@@ -286,12 +286,22 @@ nav button:hover {
   border-radius: 10px;
   min-width: 0;
 }
+.workspace {
+  padding-bottom: calc(112px + env(safe-area-inset-bottom));
+}
 .target {
+  position: fixed;
+  z-index: 5;
+  inset-inline: max(16px, calc((100% - 1120px) / 2));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 24%);
   display: flex;
   align-items: center;
   gap: clamp(16px, 2.3vw, 36px);
   padding: 14px 20px;
-  margin: 0 0 15px;
+  margin: 0;
 }
 .target small,
 .field > span,
@@ -894,7 +904,11 @@ textarea {
   .project-picker select {
     font-size: 21px;
   }
+  .workspace {
+    padding-bottom: calc(142px + env(safe-area-inset-bottom));
+  }
   .target {
+    inset-inline: 10px;
     display: grid;
     grid-template-columns: auto 1fr;
     gap: 9px 15px;
@@ -991,6 +1005,9 @@ textarea {
   .notice,
   .dialog {
     display: none;
+  }
+  .workspace {
+    padding-bottom: 0;
   }
   .bench {
     display: block;

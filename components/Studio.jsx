@@ -469,7 +469,7 @@ function Workbench({ data }) {
             </button>
           ))}
         </nav>
-        <section className="target panel">
+        <section className="target panel" aria-label="Live CCT and flux controls">
           <div className="target-title">
             <small>Target CCT</small>
             <label>
